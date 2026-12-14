@@ -1,0 +1,22 @@
+# Local configuration and credentials — do not commit
+.env
+.env.*
+!.env.example
+*credentials*.json
+*secrets*.json
+*.pem
+*.key
+
+# Local/private documents and test exports
+local-data/
+private-data/
+test-data/private/
+exports/private/
+
+# OS/editor/build clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/
+*.log
