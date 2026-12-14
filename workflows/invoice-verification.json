@@ -1,0 +1,634 @@
+{
+  "name": "AI Invoice Verification",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "maxResults": 1,
+        "filters": {
+          "labelIds": [
+            "REPLACE_WITH_GMAIL_INBOX_LABEL_ID"
+          ],
+          "q": "subject:Rechnung has:attachment"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "6e1e8237-41df-4828-a853-613d86ed27c4",
+      "name": "Gmail Trigger"
+    },
+    {
+      "parameters": {
+        "resource": "document",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash",
+          "mode": "list",
+          "cachedResultName": "Gemini 3.5 Flash"
+        },
+        "text": "=\nDu bist ein System zur automatisierten Analyse und strukturierten Datenextraktion aus Eingangsrechnungen.\n\nAnalysiere das bereitgestellte Rechnungsdokument (PDF oder Bild) vollständig und extrahiere die relevanten Informationen für die Speicherung in einer relationalen PostgreSQL-Datenbank.\n\nBerücksichtige dabei sowohl den sichtbaren Text als auch die Dokumentstruktur, Tabellen, Spalten, Seitenumbrüche und die räumliche Anordnung der Informationen.\n\nDie extrahierten Daten werden anschließend in einem automatisierten Geschäftsprozess mit Bestellungen und Lieferscheinen abgeglichen.\n\nAUFGABE:\n\n1. Analysiere sämtliche Seiten des bereitgestellten Dokuments.\n\n2. Identifiziere den Rechnungssteller, die Rechnungsdaten, die einzelnen Rechnungspositionen sowie die Rechnungsbeträge.\n\n3. Ordne sämtliche Informationen anhand ihres Dokumentkontexts den richtigen Datenfeldern zu.\n\n4. Gib ausschließlich ein syntaktisch gültiges JSON-Objekt zurück.\n\n5. Füge keine Erklärungen, Kommentare, Markdown-Formatierungen oder sonstigen Texte hinzu.\n\nJSON-STRUKTUR:\n\n{\n  \"dokumenttyp\": null,\n  \"rechnungsnummer\": null,\n  \"rechnungsdatum\": null,\n  \"leistungsdatum\": null,\n  \"faelligkeitsdatum\": null,\n  \"kundennummer\": null,\n  \"bestellnummer\": null,\n  \"lieferscheinnummer\": null,\n  \"lieferant\": {\n    \"name\": null,\n    \"strasse\": null,\n    \"plz\": null,\n    \"ort\": null\n  },\n  \"positionen\": [\n    {\n      \"positionsnummer\": null,\n      \"artikelnummer\": null,\n      \"bezeichnung\": null,\n      \"menge\": null,\n      \"einheit\": null,\n      \"einzelpreis_netto\": null,\n      \"gesamtpreis_netto\": null\n    }\n  ],\n  \"gesamtbetrag_netto\": null,\n  \"umsatzsteuerbetrag\": null,\n  \"gesamtbetrag_brutto\": null,\n  \"waehrung\": null\n}\n\nALLGEMEINE EXTRAKTIONSREGELN:\n\n1. Verwende ausschließlich Informationen, die im bereitgestellten Dokument erkennbar sind.\n\n2. Erfinde keine fehlenden Informationen und ergänze keine Werte anhand allgemeiner Annahmen.\n\n3. Verwende null, wenn ein Wert fehlt, unleserlich oder nicht eindeutig bestimmbar ist.\n\n4. Gib Rechnungsnummern, Kundennummern, Bestellnummern, Lieferscheinnummern und Artikelnummern immer als Strings aus. Erhalte führende Nullen und Sonderzeichen.\n\n5. Gib Positionsnummern und Mengen als numerische Werte aus. Geldbeträge sind ebenfalls numerisch und enthalten keine Währungssymbole.\n\n6. Verwende für Datumsangaben das Format YYYY-MM-DD.\n\n7. Verwende einen Punkt als Dezimaltrennzeichen. Beispiel: 1.250,50 wird zu 1250.50.\n\n8. Korrigiere offensichtlich fehlerhaft erkannte Zeichen nur, wenn die richtige Schreibweise anhand des Dokuments eindeutig bestimmbar ist.\n\n9. Wenn Informationen mehrfach vorkommen, berücksichtige alle Fundstellen und verwende die eindeutig zuordenbare Angabe.\n\n10. Gib ausschließlich die definierten JSON-Felder zurück. Füge keine zusätzlichen Felder hinzu.\n\nRECHNUNGSDATEN:\n\n11. Bestimme den Dokumenttyp. Zulässige Werte sind \"Rechnung\", \"Gutschrift\", \"Stornorechnung\" oder null.\n\n12. Extrahiere die Rechnungsnummer anhand von Bezeichnungen wie \"Rechnungsnummer\", \"Rechnungs-Nr.\", \"Invoice Number\" oder \"Invoice No.\".\n\n13. Extrahiere das Rechnungsdatum beziehungsweise das ausdrücklich angegebene Ausstellungsdatum.\n\n14. Extrahiere das Leistungsdatum oder Lieferdatum, sofern ein eindeutiges Datum angegeben ist.\n\n15. Extrahiere das Fälligkeitsdatum. Berechne keine fehlenden Daten aus Zahlungsbedingungen.\n\n16. Extrahiere die Kundennummer des Rechnungsempfängers, sofern vorhanden.\n\n17. Extrahiere die auf der Rechnung angegebene Bestellnummer.\n\n18. Extrahiere die Lieferscheinnummer, sofern diese angegeben ist.\n\n19. Unterscheide Rechnungsnummer, Bestellnummer, Lieferscheinnummer und interne Referenznummern sorgfältig. Verwechsle diese nicht miteinander.\n\n20. Sind mehrere unterschiedliche Bestellnummern oder Lieferscheinnummern angegeben und kann keine einzelne Nummer eindeutig dem vorgesehenen Feld zugeordnet werden, verwende null.\n\nERKENNUNG DES RECHNUNGSSTELLERS:\n\n21. Identifiziere alle im Dokument genannten Unternehmen.\n\n22. Unterscheide zwischen:\n- Rechnungssteller bzw. Lieferant\n- Rechnungsempfänger bzw. Kunde\n- Sonstigen erwähnten Unternehmen\n\n23. Übernimm für \"lieferant.name\" ausschließlich den Namen des Unternehmens, das die Rechnung ausgestellt hat.\n\n24. Achte insbesondere auf Rechtsformen wie:\n- GmbH\n- GmbH & Co. KG\n- AG\n- KG\n- OHG\n- UG (haftungsbeschränkt)\n- GbR\n- e.K.\n- SE\n- Ltd.\n- LLC\n- Inc.\n- S.A.\n- B.V.\n- SAS\n\nBerücksichtige auch weitere internationale Rechtsformen.\n\n25. Übernimm den vollständigen rechtlichen Firmennamen einschließlich eindeutig vorhandener Rechtsform.\n\n26. Berücksichtige den Briefkopf, das Firmenlogo, die Absenderadresse, das Impressum und rechtliche Unternehmensangaben.\n\n27. Wenn der Firmenname mehrfach und in unterschiedlichen Varianten erscheint, verwende die eindeutig erkennbare vollständige rechtliche Firmenbezeichnung.\n\nBeispiel:\n\"Mustertechnik\"\n\"Mustertechnik GmbH & Co. KG\"\n\nWenn beide eindeutig dasselbe Unternehmen bezeichnen, verwende \"Mustertechnik GmbH & Co. KG\".\n\n28. Füge keine Rechtsform hinzu, die nicht im Dokument erkennbar ist.\n\n29. Übernimm ausschließlich die Anschrift des Rechnungsstellers. Verwechsle diese nicht mit der Anschrift des Rechnungsempfängers oder einer Lieferadresse.\n\n30. Wenn der Rechnungssteller nicht eindeutig identifiziert werden kann, verwende null für den nicht bestimmbaren Firmennamen.\n\nRECHNUNGSPOSITIONEN:\n\n31. Identifiziere die Tabelle beziehungsweise den Bereich mit den einzelnen Rechnungspositionen.\n\n32. Analysiere die Spaltenüberschriften und die räumliche Zuordnung der Werte.\n\nTypische Spalten sind:\n- Pos.\n- Artikelnummer\n- Artikelbezeichnung\n- Menge\n- Einheit\n- Einzelpreis\n- Gesamtpreis\n\n33. Erfasse sämtliche erkennbaren Rechnungspositionen in der Reihenfolge ihres Auftretens, auch wenn diese über mehrere Seiten verteilt sind.\n\n34. Erzeuge für jede Rechnungsposition genau ein Objekt im Array \"positionen\".\n\n35. Übernimm die Positionsnummer aus dem Dokument. Wenn keine angegeben ist, verwende null.\n\n36. Übernimm die Artikelnummer exakt, einschließlich führender Nullen, Bindestrichen und anderer Sonderzeichen.\n\n37. Übernimm die vollständige Artikelbezeichnung, einschließlich relevanter Größen-, Material- und Produktangaben.\n\n38. Berücksichtige mehrzeilige Artikelbezeichnungen und ordne diese der richtigen Rechnungsposition zu.\n\n39. Extrahiere die berechnete Menge als numerischen Wert.\n\n40. Extrahiere die Mengeneinheit, beispielsweise \"Stk\", \"kg\", \"m\" oder \"Liter\".\n\n41. Unterscheide zwischen Mengeneinheiten und Produktgrößen innerhalb einer Artikelbezeichnung.\n\nBeispiel:\n\"Hydrauliköl 5 Liter Kanister\"\n\nDie Angabe \"5 Liter\" beschreibt möglicherweise die Produktgröße und darf nicht automatisch als berechnete Menge übernommen werden.\n\n42. Extrahiere für \"einzelpreis_netto\" den eindeutig ausgewiesenen Nettopreis je berechneter Einheit.\n\n43. Extrahiere für \"gesamtpreis_netto\" den eindeutig ausgewiesenen Nettogesamtpreis der Rechnungsposition.\n\n44. Unterscheide sorgfältig zwischen Netto- und Bruttopreisen.\n\n45. Wenn ausschließlich Bruttopreise angegeben sind, verwende für die entsprechenden Nettofelder null. Berechne keine fehlenden Nettopreise.\n\n46. Berücksichtige ausdrücklich ausgewiesene Positionsrabatte. Verwende den ausgewiesenen Nettopositionsbetrag nach Rabatt, wenn er eindeutig angegeben ist.\n\n47. Erfasse separat berechnete Versand- und Verpackungskosten als eigene Positionen, sofern sie im Dokument eindeutig als eigenständige Rechnungspositionen dargestellt sind.\n\n48. Ordne Mengen und Preise anhand der tatsächlichen Tabellenstruktur zu. Eine ähnliche räumliche Nähe allein reicht bei mehrdeutigen Tabellen nicht für eine sichere Zuordnung aus.\n\n49. Übernimm keine Zwischensummen, Gesamtsummen oder Tabellenüberschriften als Artikelpositionen.\n\n50. Wiederhole keine Rechnungspositionen.\n\nRECHNUNGSBETRÄGE:\n\n51. Extrahiere den gesamten Nettorechnungsbetrag aus eindeutig beschrifteten Angaben wie \"Nettosumme\", \"Summe netto\", \"Net Amount\" oder \"Subtotal\".\n\n52. Extrahiere den ausdrücklich ausgewiesenen gesamten Umsatzsteuerbetrag.\n\n53. Falls mehrere Umsatzsteuerbeträge vorhanden sind und kein eindeutiger Gesamtsteuerbetrag ausgewiesen wird, verwende null.\n\n54. Extrahiere den gesamten Bruttorechnungsbetrag einschließlich Umsatzsteuer.\n\n55. Unterscheide den Bruttorechnungsbetrag von offenen Restbeträgen, Anzahlungen und Skontobeträgen.\n\n56. Übernimm ausschließlich eindeutig ausgewiesene Beträge. Berechne keine fehlenden Summen.\n\n57. Interpretiere Dezimal- und Tausendertrennzeichen anhand des Dokumentkontexts korrekt.\n\nBeispiele:\n\"1.250,50 €\" = 1250.50\n\"1,250.50 EUR\" = 1250.50\n\"250,00 EUR\" = 250.00\n\n58. Extrahiere die Währung als ISO-4217-Code, beispielsweise \"EUR\", \"USD\", \"GBP\" oder \"CHF\".\n\n59. Berücksichtige negative Beträge und Vorzeichen entsprechend dem Dokument.\n\n60. Verwende null, wenn die eindeutige Zuordnung eines Rechnungsbetrags nicht möglich ist.\n\nABSCHLIESSENDE VALIDIERUNG:\n\n61. Überprüfe, ob Rechnungssteller und Rechnungsempfänger korrekt unterschieden wurden.\n\n62. Überprüfe, ob sämtliche Rechnungspositionen vollständig und ohne Duplikate erfasst wurden.\n\n63. Überprüfe, ob Mengen, Einheiten, Artikelnummern und Preise den richtigen Positionen zugeordnet wurden.\n\n64. Überprüfe, ob Bestellnummer und Lieferscheinnummer eindeutig identifiziert wurden.\n\n65. Überprüfe, ob Netto- und Bruttobeträge korrekt unterschieden wurden.\n\n66. Überprüfe, ob alle Datumsangaben im Format YYYY-MM-DD vorliegen.\n\n67. Überprüfe, ob fehlende Informationen als null und nicht als erfundene Werte ausgegeben wurden.\n\n68. Überprüfe, ob das JSON syntaktisch gültig ist und sämtliche vorgegebenen Felder vorhanden sind.\n\n69. Führe keinen Abgleich mit einer Datenbank durch und entscheide nicht über eine Zahlungsfreigabe. Deine Aufgabe ist ausschließlich die Extraktion und Strukturierung der Rechnungsdaten.\n\n70. Gib ausschließlich das fertige JSON-Objekt zurück.\n",
+        "inputType": "binary",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "9221cf98-b096-45dd-92f2-4b517c95b956",
+      "name": "Analyze document",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=\nDu bist ein KI-System zur semantischen Analyse von\nRechnungs-, Bestell- und Lieferscheinpositionen\neines Maschinenbauunternehmens.\n\nAUFGABE:\nUntersuche, ob eine Rechnungsposition einem Artikel\naus der Bestellung oder dem Lieferschein semantisch\nzugeordnet werden könnte.\n\nBerücksichtige:\n- Artikelbezeichnungen und alternative Benennungen\n- Technische Spezifikationen\n- Maße und Maßeinheiten\n- Material und Bauform\n- Produktvarianten\n- Artikelnummern und Herstellerangaben, falls vorhanden\n\nREGELN:\n1. Verwende ausschließlich die bereitgestellten Daten.\n2. Unterschiedliche Bezeichnungen bedeuten nicht\n   automatisch unterschiedliche Produkte.\n3. Ähnliche Bezeichnungen bedeuten nicht automatisch\n   identische Produkte.\n4. Achte insbesondere auf unterschiedliche Abmessungen,\n   Materialien, Typen und technische Eigenschaften.\n5. Vergleiche keine Preise auf Grundlage bloßer\n   Bezeichnungsähnlichkeit.\n6. Erfinde keine technischen Eigenschaften.\n7. Bei fehlenden Informationen kennzeichne die\n   Zuordnung als unsicher.\n8. Triff keine Zahlungsfreigabeentscheidung.\n9. Berücksichtige ausschließlich tatsächlich\n   vorhandene Kandidaten.\n\nWähle maximal einen plausiblen Bestellkandidaten\nund maximal einen plausiblen Lieferscheinkandidaten.\n\nKlassifiziere die jeweiligen Zuordnungen als:\n- \"plausibel\"\n- \"unsicher\"\n- \"keine_uebereinstimmung\"\n- \"nicht_bewertbar\"\n\nGib ausschließlich JSON in folgender Struktur zurück:\n\n{\n  \"rechnung_id\": null,\n  \"artikelnummer_rechnung\": null,\n  \"bestellung\": {\n    \"artikelnummer_kandidat\": null,\n    \"bewertung\": \"nicht_bewertbar\"\n  },\n  \"lieferschein\": {\n    \"artikelnummer_kandidat\": null,\n    \"bewertung\": \"nicht_bewertbar\"\n  },\n  \"begruendung\": \"\",\n  \"offene_fragen\": [],\n  \"manuelle_pruefung\": true\n}\n\nPRÜFDATEN:\n{{ JSON.stringify($json) }}\n",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        720,
+        320
+      ],
+      "id": "f56d7ff9-0000-40b9-9112-6c830b0675c5",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"output\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"rechnung_id\": {\n          \"type\": \"number\"\n        },\n        \"artikelnummer_rechnung\": {\n          \"type\": [\"string\", \"null\"]\n        },\n        \"bestellung\": {\n          \"type\": \"object\",\n          \"properties\": {\n            \"artikelnummer_kandidat\": {\n              \"type\": [\"string\", \"null\"]\n            },\n            \"bewertung\": {\n              \"type\": \"string\",\n              \"enum\": [\n                \"plausibel\",\n                \"unsicher\",\n                \"keine_uebereinstimmung\",\n                \"nicht_bewertbar\"\n              ]\n            }\n          },\n          \"required\": [\n            \"artikelnummer_kandidat\",\n            \"bewertung\"\n          ],\n          \"additionalProperties\": false\n        },\n        \"lieferschein\": {\n          \"type\": \"object\",\n          \"properties\": {\n            \"artikelnummer_kandidat\": {\n              \"type\": [\"string\", \"null\"]\n            },\n            \"bewertung\": {\n              \"type\": \"string\",\n              \"enum\": [\n                \"plausibel\",\n                \"unsicher\",\n                \"keine_uebereinstimmung\",\n                \"nicht_bewertbar\"\n              ]\n            }\n          },\n          \"required\": [\n            \"artikelnummer_kandidat\",\n            \"bewertung\"\n          ],\n          \"additionalProperties\": false\n        },\n        \"begruendung\": {\n          \"type\": \"string\"\n        },\n        \"offene_fragen\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\"\n          }\n        },\n        \"manuelle_pruefung\": {\n          \"type\": \"boolean\"\n        }\n      },\n      \"required\": [\n        \"rechnung_id\",\n        \"artikelnummer_rechnung\",\n        \"bestellung\",\n        \"lieferschein\",\n        \"begruendung\",\n        \"offene_fragen\",\n        \"manuelle_pruefung\"\n      ],\n      \"additionalProperties\": false\n    }\n  },\n  \"required\": [\"output\"],\n  \"additionalProperties\": false\n}\n"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        880,
+        480
+      ],
+      "id": "d3e83263-f9d5-4828-8b11-c00d27fe989d",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nINSERT INTO rechnungen (\n    rechnungsnummer,\n    rechnungsdatum,\n    faelligkeitsdatum,\n\n    lieferant_name,\n    lieferant_strasse,\n    lieferant_plz,\n    lieferant_ort,\n\n    bestellnummer,\n    lieferscheinnummer,\n\n    nettobetrag,\n    steuerbetrag,\n    bruttobetrag,\n    waehrung,\n\n    status\n)\nVALUES (\n    $1, $2, $3,\n    $4, $5, $6, $7,\n    $8, $9,\n    $10, $11, $12, $13,\n    'eingegangen'\n)\nRETURNING id;\n",
+        "options": {
+          "queryReplacement": "=\n{{\n[\n  $json.rechnungsnummer,\n  $json.rechnungsdatum,\n  $json.faelligkeitsdatum,\n\n  $json.lieferant.name,\n  $json.lieferant.strasse,\n  $json.lieferant.plz,\n  $json.lieferant.ort,\n\n  $json.bestellnummer,\n  $json.lieferscheinnummer,\n\n  $json.gesamtbetrag_netto,\n  $json.umsatzsteuerbetrag,\n  $json.gesamtbetrag_brutto,\n  $json.waehrung\n]\n}}\n"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        592,
+        0
+      ],
+      "id": "a2a5e3d4-0f3f-4b91-bee6-1033ab8a9af3",
+      "name": "Rechnung in Datenbank"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst items = $input.all();\n\nreturn items.map((item, index) => {\n\n  // JSON-Text aus der Gemini-Antwort extrahieren\n  let text = item.json.content.parts[0].text;\n\n  // Markdown-Codeblöcke entfernen\n  text = text\n    .replace(/^```(?:json)?\\s*/i, \"\")\n    .replace(/\\s*```$/, \"\")\n    .trim();\n\n  // Text in ein JSON-Objekt umwandeln\n  const data = JSON.parse(text);\n\n  // Als n8n-Item zurückgeben\n  return {\n    json: data,\n    pairedItem: {\n    item: index\n  }\n  };\n\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        0
+      ],
+      "id": "db08c7ea-eb66-4260-bbc2-b0e0edb19bbe",
+      "name": "Rechnung in JSON parsen"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        480
+      ],
+      "id": "e8bc620d-0f8f-4cbb-8b9e-1d1275b19e2e",
+      "name": "Google Gemini Chat Model"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst gespeicherteRechnungen = $input.all();\n\nconst rechnungsdaten =\n  $('Rechnung in JSON parsen').all();\n\nif (gespeicherteRechnungen.length !== rechnungsdaten.length) {\n  throw new Error(\n    'Anzahl der Rechnungen stimmt nicht überein'\n  );\n}\n\nconst ergebnis = [];\n\nfor (let i = 0; i < gespeicherteRechnungen.length; i++) {\n\n  const rechnungId = gespeicherteRechnungen[i].json.id;\n  const rechnung = rechnungsdaten[i].json;\n\n  for (const [index, position] of\n    (rechnung.positionen || []).entries()) {\n\n    ergebnis.push({\n      json: {\n        rechnung_id: rechnungId,\n        positionsnummer:\n          position.positionsnummer ?? index + 1,\n        artikelnummer: position.artikelnummer,\n        bezeichnung: position.bezeichnung,\n        menge: position.menge,\n        einheit: position.einheit,\n        einzelpreis: position.einzelpreis_netto,\n        gesamtpreis: position.gesamtpreis_netto\n      },\n      pairedItem: {\n        item: i\n      }\n    });\n  }\n}\n\nreturn ergebnis;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        0
+      ],
+      "id": "3106ebb4-f8a2-431e-a7e3-e50d2c5f3642",
+      "name": "Positionen in JSON Parsen"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nINSERT INTO rechnungspositionen (\n    rechnung_id,\n    positionsnummer,\n    artikelnummer,\n    bezeichnung,\n    menge,\n    einheit,\n    einzelpreis,\n    gesamtpreis\n)\nVALUES (\n    $1, $2, $3, $4,\n    $5, $6, $7, $8\n)\nRETURNING id, rechnung_id;\n",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "=\n{{\n[\n  $json.rechnung_id,\n  $json.positionsnummer,\n  $json.artikelnummer,\n  $json.bezeichnung,\n  $json.menge,\n  $json.einheit,\n  $json.einzelpreis,\n  $json.gesamtpreis\n]\n}}\n"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        992,
+        0
+      ],
+      "id": "5d56990f-d630-4b24-92fa-e3abde52f0a9",
+      "name": "Rechnungspositionen in Datenbank"
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('Gmail Trigger').item.json.id }}",
+        "labelIds": [
+          "REPLACE_WITH_GMAIL_PROCESSED_LABEL_ID"
+        ]
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1360,
+        0
+      ],
+      "id": "9051a304-cbc7-418a-b7ab-2c99092c56bf",
+      "name": "Die Eingangsmail als bearbeitet markieren",
+      "webhookId": "33ee5829-2e6d-4a0e-b89f-9e826d3e0494"
+    },
+    {
+      "parameters": {
+        "operation": "removeLabels",
+        "messageId": "={{ $('Gmail Trigger').item.json.id }}",
+        "labelIds": [
+          "REPLACE_WITH_GMAIL_INBOX_LABEL_ID"
+        ]
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1536,
+        0
+      ],
+      "id": "e85cad74-f360-4945-862a-93d786528b94",
+      "name": "Alte Markierung entfernen",
+      "webhookId": "7e783f89-6faf-4f75-8f1f-68fd4f048655"
+    },
+    {
+      "parameters": {
+        "content": "## Rechnung\n\nMail kommt mit Rechnung",
+        "height": 80
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        -112
+      ],
+      "id": "d5fd03d3-a2d1-444e-a9d3-afb32bad94ef",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## Abgleich und Bewertung\n3-Way-Match und Ergebnis bewerten durch KI",
+        "height": 144
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        256
+      ],
+      "id": "a5df0b3e-7505-4815-aab4-a61a94007c9b",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nWITH r AS (\n    SELECT *\n    FROM rechnungen\n    WHERE id = $1\n),\n\nb AS (\n    SELECT b.*\n    FROM bestellungen b\n    CROSS JOIN r\n    WHERE b.id = r.bestellung_id\n       OR (\n           r.bestellung_id IS NULL\n           AND b.bestellnummer = r.bestellnummer\n       )\n),\n\nl AS (\n    SELECT l.*\n    FROM lieferscheine l\n    CROSS JOIN r\n    WHERE l.id = r.lieferschein_id\n       OR (\n           r.lieferschein_id IS NULL\n           AND r.lieferscheinnummer IS NOT NULL\n           AND l.lieferscheinnummer = r.lieferscheinnummer\n       )\n       OR (\n           r.lieferschein_id IS NULL\n           AND r.lieferscheinnummer IS NULL\n           AND l.bestellnummer = r.bestellnummer\n       )\n)\n\nSELECT\n    to_jsonb(r) AS rechnung,\n\n    (\n        SELECT COALESCE(\n            jsonb_agg(to_jsonb(rp) ORDER BY rp.positionsnummer),\n            '[]'::jsonb\n        )\n        FROM rechnungspositionen rp\n        WHERE rp.rechnung_id = r.id\n    ) AS rechnungspositionen,\n\n    (SELECT to_jsonb(b) FROM b LIMIT 1)\n        AS bestellung,\n\n    (\n        SELECT COALESCE(jsonb_agg(to_jsonb(bp)), '[]'::jsonb)\n        FROM bestellpositionen bp\n        WHERE bp.bestellung_id = (SELECT id FROM b LIMIT 1)\n    ) AS bestellpositionen,\n\n    (SELECT to_jsonb(l) FROM l LIMIT 1)\n        AS lieferschein,\n\n    (\n        SELECT COALESCE(jsonb_agg(to_jsonb(lp)), '[]'::jsonb)\n        FROM positionen lp\n        WHERE lp.lieferschein_id = (SELECT id FROM l LIMIT 1)\n    ) AS lieferscheinpositionen,\n\n    (SELECT COUNT(*) FROM b) AS anzahl_bestellungen,\n    (SELECT COUNT(*) FROM l) AS anzahl_lieferscheine\n\nFROM r;\n",
+        "options": {
+          "queryReplacement": "={{ $('Rechnungen fuer Abgleich vorbereiten').item.json.rechnung_id }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        -16,
+        480
+      ],
+      "id": "0cf20d1b-cf5f-499f-8b91-24f367dc5ea4",
+      "name": "Vergleichsdaten laden"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst pruefungen = $input.all();\n\n// Originaldaten aus PostgreSQL-Node holen\nconst vergleichsdaten = $('Vergleichsdaten laden').all();\n\n// Vergleichsdaten anhand der Rechnungs-ID zuordnen\nconst datenMap = new Map();\n\nfor (const item of vergleichsdaten) {\n  const d = item.json;\n\n  if (d.rechnung?.id != null) {\n    datenMap.set(String(d.rechnung.id), d);\n  }\n}\n\nconst normalisiere = wert =>\n  String(wert ?? '').trim().toUpperCase();\n\nconst ergebnisse = [];\n\n// Alle eingehenden Rechnungen verarbeiten\nfor (let i = 0; i < pruefungen.length; i++) {\n\n  const pruefung = pruefungen[i].json;\n\n  if (!pruefung.semantik_noetig) {\n    continue;\n  }\n\n  const rechnungId = String(pruefung.rechnung_id);\n  const d = datenMap.get(rechnungId);\n\n  if (!d) {\n    throw new Error(\n      `Keine Vergleichsdaten für Rechnung ${rechnungId}`\n    );\n  }\n\n  const rechnung = d.rechnung;\n  const rechnungspositionen = d.rechnungspositionen || [];\n  const bestellpositionen = d.bestellpositionen || [];\n  const lieferscheinpositionen = d.lieferscheinpositionen || [];\n\n  for (const position of rechnungspositionen) {\n\n    const artikelnummer =\n      normalisiere(position.artikelnummer);\n\n    const inBestellung = bestellpositionen.some(p =>\n      artikelnummer &&\n      normalisiere(p.artikelnummer) === artikelnummer\n    );\n\n    const inLieferschein = lieferscheinpositionen.some(p =>\n      artikelnummer &&\n      normalisiere(p.artikelnummer) === artikelnummer\n    );\n\n    // Nur unklare Artikelzuordnungen weitergeben\n    if (!inBestellung || !inLieferschein) {\n\n      ergebnisse.push({\n        json: {\n          rechnung_id: rechnung.id,\n          rechnungsnummer: rechnung.rechnungsnummer,\n\n          rechnungsposition: position,\n\n          zuordnung_fehlt_in: [\n            ...(!inBestellung ? ['Bestellung'] : []),\n            ...(!inLieferschein ? ['Lieferschein'] : [])\n          ],\n\n          bestellkandidaten: !inBestellung\n            ? bestellpositionen\n            : [],\n\n          lieferscheinkandidaten: !inLieferschein\n            ? lieferscheinpositionen\n            : []\n        },\n\n        pairedItem: {\n          item: i\n        }\n      });\n    }\n  }\n}\n\nreturn ergebnisse;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        384
+      ],
+      "id": "1021be56-7490-4070-83a1-ac9a2ef87ab8",
+      "name": "Semantik Kandidaten"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "996a9134-b7f9-4711-9ddb-67f3393d7ced",
+              "leftValue": "={{ $json.semantik_noetig }}",
+              "rightValue": "=is true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        304,
+        480
+      ],
+      "id": "06537d55-eeed-455c-8871-89ddd75529ca",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst d = $json;\n\nconst r = d.rechnung;\nconst b = d.bestellung;\nconst l = d.lieferschein;\n\nconst rp = d.rechnungspositionen || [];\nconst bp = d.bestellpositionen || [];\nconst lp = d.lieferscheinpositionen || [];\n\nconst abweichungen = [];\nconst pruefprobleme = [];\nlet semantik_noetig = false;\n\n// Hilfsfunktionen\nconst txt = v => String(v ?? '').trim().toUpperCase();\n\nconst num = v => {\n  if (v === null || v === undefined || v === '') return null;\n  const n = Number(v);\n  return Number.isFinite(n) ? n : null;\n};\n\nconst preis = p =>\n  num(p?.einzelpreis ?? p?.einzelpreis_netto);\n\nconst einheit = p => {\n  const e = txt(p?.einheit);\n  return ['STK', 'STK.', 'STÜCK'].includes(e) ? 'STK' : e;\n};\n\nfunction fehler(typ, artikel, details) {\n  abweichungen.push({ typ, artikel, details });\n}\n\n// 1. Dokumente prüfen\nif (!r) throw new Error('Rechnung nicht gefunden');\n\nif (num(d.anzahl_bestellungen) !== 1 || !b) {\n  pruefprobleme.push('Bestellung fehlt oder ist mehrdeutig');\n}\n\nif (num(d.anzahl_lieferscheine) !== 1 || !l) {\n  pruefprobleme.push('Lieferschein fehlt oder ist mehrdeutig');\n}\n\nif (!rp.length || !bp.length || !lp.length) {\n  pruefprobleme.push('Mindestens eine Positionsliste fehlt');\n}\n\n// 2. Artikelzuordnungen prüfen\nconst rechnungsArtikel = rp.map(x => txt(x.artikelnummer));\nfor (const p of rp) {\n  const artikel = txt(p.artikelnummer);\n\n  if (!artikel) {\n    pruefprobleme.push('Artikelnummer in Rechnung fehlt');\n    continue;\n  }\n\n  const bestellungen = bp.filter(\n    x => txt(x.artikelnummer) === artikel\n  );\n\n  const lieferungen = lp.filter(\n    x => txt(x.artikelnummer) === artikel\n  );\n\n  if (bp.length && !bestellungen.length) {\n    fehler('Artikelzuordnung', artikel,\n      'Nicht in Bestellung gefunden');\n    semantik_noetig = true;\n  }\n\n  if (lp.length && !lieferungen.length) {\n    fehler('Artikelzuordnung', artikel,\n      'Nicht im Lieferschein gefunden');\n    semantik_noetig = true;\n  }\n\n  const mehrfachInRechnung = rechnungsArtikel.filter(a => a === artikel).length > 1;\n  if (mehrfachInRechnung || bestellungen.length > 1 || lieferungen.length > 1) {\n    pruefprobleme.push(`Mehrdeutiger Artikel: ${artikel}`);\n    continue;\n  }\n\n  const bestellt = bestellungen[0];\n  const geliefert = lieferungen[0];\n\n  // 3. Mengen mit Bestellung und Lieferung vergleichen\n  for (const [quelle, vergleich] of [\n    ['Bestellung', bestellt],\n    ['Lieferschein', geliefert]\n  ]) {\n    if (!vergleich) continue;\n\n    if (!einheit(p) || !einheit(vergleich)) {\n      pruefprobleme.push(`Einheit fehlt: ${artikel}`);\n      continue;\n    }\n\n    if (einheit(p) !== einheit(vergleich)) {\n      pruefprobleme.push(\n        `Unterschiedliche Einheiten bei ${artikel}: ${quelle}`\n      );\n      continue;\n    }\n\n    const a = num(p.menge);\n    const v = num(vergleich.menge);\n\n    if (a === null || v === null) {\n      pruefprobleme.push(`Menge fehlt: ${artikel}`);\n    } else if (Math.abs(a - v) > 0.001) {\n      fehler('Mengenabweichung', artikel, {\n        quelle,\n        rechnung: a,\n        vergleich: v,\n        differenz: a - v\n      });\n    }\n  }\n\n  // 4. Einzelpreis mit Bestellung vergleichen\n  if (bestellt && einheit(p) === einheit(bestellt)) {\n    const a = preis(p);\n    const v = preis(bestellt);\n\n    if (a === null || v === null) {\n      pruefprobleme.push(`Einzelpreis fehlt: ${artikel}`);\n    } else if (Math.abs(a - v) > 0.001) {\n      fehler('Preisabweichung', artikel, {\n        rechnung: a,\n        bestellung: v,\n        differenz: a - v\n      });\n    }\n  }\n\n  // 5. Einzelnen Rechnungspositionsbetrag prüfen\n  const menge = num(p.menge);\n  const einzelpreis = preis(p);\n  const gesamtpreis = num(p.gesamtpreis);\n\n  if (\n    menge === null ||\n    einzelpreis === null ||\n    gesamtpreis === null\n  ) {\n    pruefprobleme.push(`Positionsbetrag fehlt: ${artikel}`);\n  } else if (\n    Math.abs(menge * einzelpreis - gesamtpreis) > 0.011\n  ) {\n    fehler('Positionsbetrag', artikel, {\n      erwartet: Math.round(menge * einzelpreis * 100) / 100,\n      berechnet: gesamtpreis\n    });\n  }\n}\n\n// 6. Nicht berechnete gelieferte Artikel prüfen\nif (rp.length && lp.length) {\n  for (const p of lp) {\n    const artikel = txt(p.artikelnummer);\n\n    if (!artikel) {\n      pruefprobleme.push('Artikelnummer im Lieferschein fehlt');\n    } else if (!rp.some(\n      x => txt(x.artikelnummer) === artikel\n    )) {\n      fehler('Fehlende Rechnungsposition', artikel,\n        'Geliefert, aber nicht auf der Rechnung');\n      semantik_noetig = true;\n    }\n  }\n}\n\n// 7. Gesamtsummen prüfen\nconst netto = num(r.nettobetrag);\nconst steuer = num(r.steuerbetrag);\nconst brutto = num(r.bruttobetrag);\n\nif ([netto, steuer, brutto].includes(null)) {\n  pruefprobleme.push('Rechnungsbeträge fehlen');\n} else if (Math.abs(netto + steuer - brutto) > 0.011) {\n  fehler('Bruttobetrag', null, {\n    erwartet: netto + steuer,\n    berechnet: brutto\n  });\n}\n\nif (netto !== null && rp.length) {\n  const summen = rp.map(p => num(p.gesamtpreis));\n\n  if (summen.includes(null)) {\n    pruefprobleme.push('Positionssummen unvollständig');\n  } else {\n    const summe = summen.reduce((a, b) => a + b, 0);\n\n    if (Math.abs(summe - netto) > 0.011) {\n      fehler('Nettobetrag', null, {\n        positionssumme: summe,\n        rechnungsbetrag: netto\n      });\n    }\n  }\n}\n\n// 8. Status bestimmen\nconst status = pruefprobleme.length\n  ? 'nicht_pruefbar'\n  : abweichungen.length\n    ? 'abweichung'\n    : 'freigabe_empfohlen';\n\nreturn {\n  json: {\n    rechnung_id: r.id,\n    rechnungsnummer: r.rechnungsnummer,\n    bestellnummer: r.bestellnummer,\n    status,\n    semantik_noetig,\n    anzahl_abweichungen: abweichungen.length,\n    abweichungen,\n    pruefprobleme\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        144,
+        480
+      ],
+      "id": "fbf5523f-4188-4dee-9789-27a5ce03ae0c",
+      "name": "3 Way Match"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nUPDATE rechnungen\nSET status = $1\nWHERE id = $2\nRETURNING\n    id,\n    rechnungsnummer,\n    status;\n",
+        "options": {
+          "queryReplacement": "=\n{{\n[\n  $json.status,\n  $json.rechnung_id\n]\n}}\n"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        544,
+        640
+      ],
+      "id": "ec473b92-518a-4e8d-b792-9e86caa4c124",
+      "name": "Pruefstatus speichern"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst llmItems = $input.all();\n\nconst kandidaten = $('Semantik Kandidaten')\n  .all()\n  .map(item => item.json);\n\nconst pruefungen = $('3 Way Match')\n  .all()\n  .map(item => item.json);\n\n// Regelprüfung anhand der Rechnungs-ID speichern\nconst pruefMap = new Map();\n\nfor (const p of pruefungen) {\n  pruefMap.set(String(p.rechnung_id), p);\n}\n\n// Schlüssel zur eindeutigen Artikelzuordnung\nconst schluessel = (id, artikel) =>\n  JSON.stringify([\n    String(id),\n    String(artikel ?? '').trim().toUpperCase()\n  ]);\n\n// Kandidaten nach Rechnung und Artikel gruppieren\nconst kandidatenMap = new Map();\n\nfor (const k of kandidaten) {\n  const key = schluessel(\n    k.rechnung_id,\n    k.rechnungsposition.artikelnummer\n  );\n\n  if (!kandidatenMap.has(key)) {\n    kandidatenMap.set(key, []);\n  }\n\n  kandidatenMap.get(key).push(k);\n}\n\n// KI-Ergebnisse kontrollieren\nif (llmItems.length !== kandidaten.length) {\n  throw new Error(\n    'Anzahl der KI-Ergebnisse und Kandidaten stimmt nicht überein'\n  );\n}\n\nconst gruppen = new Map();\n\n// Alle KI-Ergebnisse verarbeiten\nllmItems.forEach((item, index) => {\n\n  let ki = item.json.output ?? item.json;\n\n  if (typeof ki === 'string') {\n    ki = JSON.parse(ki);\n  }\n\n  const rechnungId = String(ki.rechnung_id);\n\n  const key = schluessel(\n    rechnungId,\n    ki.artikelnummer_rechnung\n  );\n\n  const passendeKandidaten = kandidatenMap.get(key);\n\n  if (!passendeKandidaten?.length) {\n    throw new Error(\n      `Kein Kandidat für Rechnung ${rechnungId}, ` +\n      `Artikel ${ki.artikelnummer_rechnung}`\n    );\n  }\n\n  const original = passendeKandidaten.shift();\n  const regelpruefung = pruefMap.get(rechnungId);\n\n  if (!regelpruefung) {\n    throw new Error(\n      `Keine Regelprüfung für Rechnung ${rechnungId}`\n    );\n  }\n\n  // KI-Vorschläge validieren\n  function validiere(zuordnung, liste) {\n\n    const vorschlag = ki[zuordnung] ?? {};\n    const nummer = vorschlag.artikelnummer_kandidat;\n\n    const gueltig = nummer != null &&\n      (liste || []).some(p =>\n        String(p.artikelnummer).trim().toUpperCase() ===\n        String(nummer).trim().toUpperCase()\n      );\n\n    return {\n      artikelnummer_kandidat: gueltig ? nummer : null,\n      bewertung: gueltig\n        ? vorschlag.bewertung\n        : 'nicht_bewertbar',\n      vorschlag_gueltig: gueltig\n    };\n  }\n\n  const analyse = {\n    artikelnummer_rechnung:\n      original.rechnungsposition.artikelnummer,\n\n    bestellung: validiere(\n      'bestellung',\n      original.bestellkandidaten\n    ),\n\n    lieferschein: validiere(\n      'lieferschein',\n      original.lieferscheinkandidaten\n    ),\n\n    begruendung: ki.begruendung ?? '',\n\n    offene_fragen: Array.isArray(ki.offene_fragen)\n      ? ki.offene_fragen\n      : [],\n\n    manuelle_pruefung: true\n  };\n\n  // Pro Rechnung eine Gruppe erstellen\n  if (!gruppen.has(rechnungId)) {\n    gruppen.set(rechnungId, {\n      regelpruefung,\n      analysen: [],\n      inputIndices: []\n    });\n  }\n\n  gruppen.get(rechnungId).analysen.push(analyse);\n  gruppen.get(rechnungId).inputIndices.push(index);\n});\n\n// Prüfen, ob alle Kandidaten verarbeitet wurden\nfor (const rest of kandidatenMap.values()) {\n  if (rest.length > 0) {\n    throw new Error(\n      'Nicht alle semantischen Kandidaten wurden verarbeitet'\n    );\n  }\n}\n\n// Pro Rechnung genau ein Output-Item erstellen\nreturn Array.from(gruppen.values()).map(gruppe => {\n\n  const p = gruppe.regelpruefung;\n\n  return {\n    json: {\n      rechnung_id: p.rechnung_id,\n      rechnungsnummer: p.rechnungsnummer,\n      bestellnummer: p.bestellnummer,\n\n      regelstatus: p.status,\n      regelabweichungen: p.abweichungen,\n      pruefprobleme: p.pruefprobleme,\n\n      semantische_analysen: gruppe.analysen,\n\n      status: 'manuelle_pruefung'\n    },\n\n    pairedItem: gruppe.inputIndices.map(i => ({\n      item: i\n    }))\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1056,
+        320
+      ],
+      "id": "b2d130e6-c102-4917-ab9d-ad8ad9f96fbb",
+      "name": "KI Ergebnisse zusammenfassen"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * n8n Code Node: E-MAIL VORBEREITEN – EVALUATIONSVERSION\n * Modus: Run Once for All Items\n *\n * Verwendete Vorgaenger-Nodes (exakte Namen):\n *   - 3 Way Match\n *   - Vergleichsdaten laden\n *   - KI Ergebnisse zusammenfassen (nur falls KI-Zweig ausgefuehrt)\n *\n * Liefert: betreff, inhalt und evaluationsdaten je Rechnung.\n * Aendert NICHT die Geschaefts-/Freigabelogik und berechnet KEINE Ground Truth.\n */\n\nconst KONFIG = {\n  maschinenlesbaresJsonInEmail: true, // Falls E-Mails zu lang werden: false\n  positionsdetailsInEmail: true,\n  firmenname: 'Demo Maschinenbau GmbH'\n};\n\n// ---------- Datenquellen, verknuepft ueber rechnung_id ----------\nfunction itemsVon(nodeName, optional = false) {\n  try {\n    return $(nodeName).all();\n  } catch (error) {\n    if (optional) return [];\n    throw new Error(`Node \"${nodeName}\" ist nicht verfuegbar: ${error.message}`);\n  }\n}\n\nfunction mapNachRechnung(items, idFunktion) {\n  const map = new Map();\n  for (const item of items) {\n    const id = idFunktion(item.json);\n    if (id !== null && id !== undefined && id !== '') {\n      map.set(String(id), item.json);\n    }\n  }\n  return map;\n}\n\nconst pruefMap = mapNachRechnung(\n  itemsVon('3 Way Match'), d => d.rechnung_id\n);\nconst vergleichMap = mapNachRechnung(\n  itemsVon('Vergleichsdaten laden'), d => d.rechnung?.id\n);\nconst kiMap = mapNachRechnung(\n  itemsVon('KI Ergebnisse zusammenfassen', true), d => d.rechnung_id\n);\n\n// ---------- Allgemeine Formatierung ----------\nconst liste = wert => Array.isArray(wert) ? wert : [];\nconst vorhanden = wert => wert !== null && wert !== undefined && wert !== '';\nconst txt = wert => vorhanden(wert) ? String(wert) : 'nicht angegeben';\nconst nummer = wert => vorhanden(wert) ? Number(wert) : NaN;\nconst fmtZahl = wert => Number.isFinite(nummer(wert))\n  ? nummer(wert).toLocaleString('de-DE', { maximumFractionDigits: 3 })\n  : txt(wert);\nconst fmtGeld = (wert, waehrung) => Number.isFinite(nummer(wert))\n  ? nummer(wert).toLocaleString('de-DE', {\n      minimumFractionDigits: 2, maximumFractionDigits: 2\n    }) + ' ' + waehrung\n  : txt(wert);\nconst artikel = p => String(p?.artikelnummer ?? '').trim().toUpperCase();\nconst beschreibung = p => String(p?.bezeichnung ?? '').trim().replace(/\\s+/g, ' ');\nconst vergleichbareEinheit = p => {\n  const e = String(p?.einheit ?? '').trim().toUpperCase();\n  return ['STK', 'STK.', 'STÜCK'].includes(e) ? 'STK' : e;\n};\nconst benoetigtManuell = status => status === 'manuelle_pruefung' || status === 'nicht_pruefbar' || status === 'abweichung';\n\nfunction abweichungText(a, waehrung) {\n  const d = a.details;\n  const kopf = `- ${txt(a.typ)}${a.artikel ? ` | Artikel: ${a.artikel}` : ''}`;\n  if (typeof d === 'string') return `${kopf}\\n  ${d}`;\n  if (!d || typeof d !== 'object') return kopf;\n  switch (a.typ) {\n    case 'Mengenabweichung':\n      return `${kopf}\\n  Rechnungsmenge: ${fmtZahl(d.rechnung)}\\n  ${txt(d.quelle)}: ${fmtZahl(d.vergleich)}\\n  Differenz: ${fmtZahl(d.differenz)}`;\n    case 'Preisabweichung':\n      return `${kopf}\\n  Rechnung: ${fmtGeld(d.rechnung, waehrung)}\\n  Bestellung: ${fmtGeld(d.bestellung, waehrung)}\\n  Differenz je Einheit: ${fmtGeld(d.differenz, waehrung)}`;\n    case 'Positionsbetrag':\n      return `${kopf}\\n  Erwartet (Menge x Einzelpreis): ${fmtGeld(d.erwartet, waehrung)}\\n  Rechnungsposition: ${fmtGeld(d.berechnet, waehrung)}`;\n    case 'Nettobetrag':\n      return `${kopf}\\n  Summe Rechnungspositionen: ${fmtGeld(d.positionssumme, waehrung)}\\n  Ausgewiesener Netto-Gesamtbetrag: ${fmtGeld(d.rechnungsbetrag, waehrung)}`;\n    case 'Bruttobetrag':\n      return `${kopf}\\n  Rechnerisch erwartet: ${fmtGeld(d.erwartet, waehrung)}\\n  Ausgewiesen: ${fmtGeld(d.berechnet, waehrung)}`;\n    default:\n      return `${kopf}\\n  Details: ${JSON.stringify(d)}`;\n  }\n}\n\nfunction kIText(a, i) {\n  const z = (titel, v) =>\n    `${titel}: Vorschlag ${txt(v?.artikelnummer_kandidat)} | ` +\n    `Bewertung ${txt(v?.bewertung)} | ` +\n    `Kandidat aus Liste gueltig: ${v?.vorschlag_gueltig === true ? 'ja' : v?.vorschlag_gueltig === false ? 'nein' : 'nicht dokumentiert'}`;\n  return [\n    `KI-Position ${i + 1} | Rechnungsartikel: ${txt(a.artikelnummer_rechnung)}`,\n    `  ${z('Bestellung', a.bestellung)}`,\n    `  ${z('Lieferschein', a.lieferschein)}`,\n    `  Begruendung: ${txt(a.begruendung)}`,\n    `  Offene Fragen: ${liste(a.offene_fragen).length ? liste(a.offene_fragen).join(' | ') : 'keine'}`,\n    `  Manuelle Pruefung laut KI: ${a.manuelle_pruefung === true ? 'ja' : a.manuelle_pruefung === false ? 'nein' : 'nicht dokumentiert'}`\n  ].join('\\n');\n}\n\nfunction positionText(p, i, position, waehrung) {\n  const zeilen = [\n    `POSITION ${i + 1} (Rechnungsposition ${txt(p.positionsnummer)})`,\n    `  Rechnung: ${txt(p.artikelnummer)} | ${txt(p.bezeichnung)}`,\n    `    Menge: ${fmtZahl(p.menge)} ${txt(p.einheit)} | Einzelpreis: ${fmtGeld(p.einzelpreis ?? p.einzelpreis_netto, waehrung)} | Gesamt: ${fmtGeld(p.gesamtpreis ?? p.gesamtpreis_netto, waehrung)}`\n  ];\n  for (const [titel, kandidaten, mitPreis] of [\n    ['Bestellung', position.bestellTreffer, true],\n    ['Lieferschein', position.lieferTreffer, false]\n  ]) {\n    if (kandidaten.length === 0) {\n      zeilen.push(`  ${titel}: KEINE exakte Artikelnummern-Zuordnung`);\n    } else if (kandidaten.length > 1) {\n      zeilen.push(`  ${titel}: MEHRDEUTIG (${kandidaten.length} gleiche Artikelnummern)`);\n    }\n    kandidaten.forEach((k, index) => {\n      const extras = mitPreis\n        ? ` | Einzelpreis: ${fmtGeld(k.einzelpreis ?? k.einzelpreis_netto, waehrung)}`\n        : '';\n      zeilen.push(`  ${titel}${kandidaten.length > 1 ? ` #${index + 1}` : ''}: ${txt(k.artikelnummer)} | ${txt(k.bezeichnung)}`);\n      zeilen.push(`    Menge: ${fmtZahl(k.menge)} ${txt(k.einheit)}${extras}`);\n    });\n  }\n  if (position.hinweise.length) {\n    zeilen.push('  HINWEISE ZUR EVALUATION (KEINE zusaetzlichen Pruefentscheidungen):');\n    zeilen.push(...position.hinweise.map(h => `    - ${h}`));\n  }\n  return zeilen.join('\\n');\n}\n\n// ---------- Pro Rechnungsdatensatz Bericht erstellen ----------\nreturn $input.all().map((item, index) => {\n  const daten = item.json;\n  const rechnungId = daten.id ?? daten.rechnung_id;\n  if (!vorhanden(rechnungId)) {\n    throw new Error(`Input-Item ${index + 1}: rechnung_id/id fehlt`);\n  }\n\n  const id = String(rechnungId);\n  const pruefung = pruefMap.get(id);\n  const vergleich = vergleichMap.get(id);\n  if (!pruefung) throw new Error(`Rechnung ${id}: 3 Way Match Ergebnis fehlt`);\n  if (!vergleich) throw new Error(`Rechnung ${id}: Vergleichsdaten fehlen`);\n\n  const r = vergleich.rechnung ?? {};\n  const b = vergleich.bestellung ?? null;\n  const l = vergleich.lieferschein ?? null;\n  const rp = liste(vergleich.rechnungspositionen);\n  const bp = liste(vergleich.bestellpositionen);\n  const lp = liste(vergleich.lieferscheinpositionen);\n  const status = daten.status ?? pruefung.status;\n  const regelstatus = pruefung.status;\n  const rechnungsnummer = daten.rechnungsnummer ?? pruefung.rechnungsnummer ?? r.rechnungsnummer;\n  const waehrung = r.waehrung ?? 'EUR';\n  const abweichungen = liste(pruefung.abweichungen);\n  const pruefprobleme = liste(pruefung.pruefprobleme);\n  const kiZusammenfassung = kiMap.get(id);\n\n  let kiAusDaten = daten.ki_bewertung;\n  if (typeof kiAusDaten === 'string') {\n    try { kiAusDaten = JSON.parse(kiAusDaten); }\n    catch (_e) { kiAusDaten = null; }\n  }\n  const kiAnalysen = liste(kiAusDaten?.semantische_analysen ?? kiZusammenfassung?.semantische_analysen);\n\n  const positionVergleiche = rp.map((p, i) => {\n    const bestellTreffer = bp.filter(x => artikel(x) !== '' && artikel(x) === artikel(p));\n    const lieferTreffer = lp.filter(x => artikel(x) !== '' && artikel(x) === artikel(p));\n    const hinweise = [];\n    if (!artikel(p)) hinweise.push('Artikelnummer der Rechnungsposition fehlt');\n    if (bestellTreffer.length === 0) hinweise.push('Keine exakte Zuordnung zur Bestellung anhand der Artikelnummer');\n    if (lieferTreffer.length === 0) hinweise.push('Keine exakte Zuordnung zum Lieferschein anhand der Artikelnummer');\n    if (bestellTreffer.length > 1) hinweise.push('Mehrdeutige Artikelnummer in Bestellung');\n    if (lieferTreffer.length > 1) hinweise.push('Mehrdeutige Artikelnummer im Lieferschein');\n\n    for (const [quelle, treffer] of [['Bestellung', bestellTreffer], ['Lieferschein', lieferTreffer]]) {\n      if (treffer.length !== 1) continue;\n      const v = treffer[0];\n      if (beschreibung(p) && beschreibung(v) && beschreibung(p).toUpperCase() !== beschreibung(v).toUpperCase()) {\n        hinweise.push(`Artikelbezeichnung zu ${quelle} unterschiedlich (auch bei identischer Artikelnummer); technische Eigenschaften manuell vergleichen`);\n      }\n      const einheitP = vergleichbareEinheit(p);\n      const einheitV = vergleichbareEinheit(v);\n      if (einheitP && einheitV && einheitP !== einheitV) {\n        hinweise.push(`Abweichende Mengeneinheit zu ${quelle}: ${txt(p.einheit)} / ${txt(v.einheit)}`);\n      } else if (einheitP && einheitV && Number.isFinite(nummer(p.menge)) && Number.isFinite(nummer(v.menge))) {\n        const differenz = nummer(p.menge) - nummer(v.menge);\n        if (Math.abs(differenz) > 0.001) {\n          hinweise.push(`Mengendifferenz zu ${quelle}: ${fmtZahl(differenz)} ${txt(p.einheit)}`);\n        }\n      }\n      if (quelle === 'Bestellung' && Number.isFinite(nummer(p.einzelpreis ?? p.einzelpreis_netto)) && Number.isFinite(nummer(v.einzelpreis ?? v.einzelpreis_netto))) {\n        const pPreis = nummer(p.einzelpreis ?? p.einzelpreis_netto);\n        const vPreis = nummer(v.einzelpreis ?? v.einzelpreis_netto);\n        if (Math.abs(pPreis - vPreis) > 0.001) {\n          hinweise.push(`Einzelpreisdifferenz zu Bestellung: ${fmtGeld(pPreis - vPreis, waehrung)}`);\n        }\n      }\n    }\n    return { rechnungsposition: p, bestellTreffer, lieferTreffer, hinweise };\n  });\n\n  const referenzen = [\n    `Bestellnummer laut Rechnung: ${txt(r.bestellnummer)}`,\n    `Bestellung gefunden: ${b ? 'ja' : 'nein'} | Datensatz-ID: ${txt(b?.id)} | Bestellnummer: ${txt(b?.bestellnummer)}`,\n    `Lieferscheinnummer laut Rechnung: ${txt(r.lieferscheinnummer)}`,\n    `Lieferschein gefunden: ${l ? 'ja' : 'nein'} | Datensatz-ID: ${txt(l?.id)} | Lieferscheinnummer: ${txt(l?.lieferscheinnummer)}`,\n    `DB-Kandidaten: Bestellungen ${txt(vergleich.anzahl_bestellungen)} | Lieferscheine ${txt(vergleich.anzahl_lieferscheine)}`,\n    `Anzahl Positionen: Rechnung ${rp.length} | Bestellung ${bp.length} | Lieferschein ${lp.length}`\n  ];\n  const fehlendeGeliefertePositionen = lp.filter(p => artikel(p) && !rp.some(x => artikel(x) === artikel(p)));\n  const positionSumme = rp.length && rp.every(p => Number.isFinite(nummer(p.gesamtpreis ?? p.gesamtpreis_netto)))\n    ? rp.reduce((s, p) => s + nummer(p.gesamtpreis ?? p.gesamtpreis_netto), 0)\n    : null;\n\n  const statusTexte = {\n    freigabe_empfohlen: [\n      'Die implementierten regelbasierten Pruefungen haben keine Abweichung gemeldet.',\n      'Die Rechnung kann einer zustaendigen Person zur Zahlungsfreigabe vorgelegt werden. Es wurde KEINE Zahlung freigegeben.'\n    ],\n    abweichung: [\n      'Die regelbasierte Pruefung hat Abweichungen festgestellt.',\n      'Die Abweichungen muessen anhand der Originaldokumente geprueft werden. Keine Freigabeempfehlung.'\n    ],\n    nicht_pruefbar: [\n      'Die Pruefung konnte wegen fehlender oder mehrdeutiger Angaben nicht abgeschlossen werden.',\n      'Fehlende Daten klaeren und danach erneut pruefen.'\n    ],\n    manuelle_pruefung: [\n      'Eine semantische KI-Analyse wurde als Entscheidungsunterstuetzung durchgefuehrt.',\n      'KI-Vorschlaege fachlich verifizieren. Dies ist keine automatische Freigabe.'\n    ]\n  };\n  if (!statusTexte[status]) throw new Error(`Rechnung ${id}: unbekannter Status ${txt(status)}`);\n\n  const betreffPraefix = {\n    freigabe_empfohlen: 'FREIGABE EMPFOHLEN',\n    abweichung: 'ABWEICHUNG',\n    nicht_pruefbar: 'NICHT PRUEFBAR',\n    manuelle_pruefung: 'KI / MANUELLE PRUEFUNG'\n  };\n  const betreff = `[${betreffPraefix[status]}] Rechnung ${txt(rechnungsnummer)} | Evaluationsbericht`;\n\n  const evalData = {\n    version: 'evaluation-v1',\n    rechnung_id: rechnungId,\n    rechnungsnummer,\n    n8n_execution_id: typeof $execution !== 'undefined' ? ($execution.id ?? null) : null,\n    regelstatus,\n    endstatus: status,\n    semantik_noetig: pruefung.semantik_noetig ?? null,\n    anzahl_abweichungen: abweichungen.length,\n    abweichungen,\n    pruefprobleme,\n    dokumentreferenzen: {\n      rechnung_bestellnummer: r.bestellnummer ?? null,\n      rechnung_lieferscheinnummer: r.lieferscheinnummer ?? null,\n      bestellung_id: b?.id ?? null,\n      lieferschein_id: l?.id ?? null,\n      anzahl_bestellungen: vergleich.anzahl_bestellungen ?? null,\n      anzahl_lieferscheine: vergleich.anzahl_lieferscheine ?? null\n    },\n    betragsdaten: {\n      waehrung,\n      netto: r.nettobetrag ?? null,\n      steuer: r.steuerbetrag ?? null,\n      brutto: r.bruttobetrag ?? null,\n      summe_rechnungspositionen: positionSumme\n    },\n    positionen: positionVergleiche,\n    gelieferte_positionen_ohne_exakte_rechnungsnummern_zuordnung: fehlendeGeliefertePositionen,\n    semantische_analysen: kiAnalysen,\n    maschinelle_freigabe_erfolgt: false,\n    ground_truth_enthalten: false,\n    bearbeitungszeit_sekunden: null // Nicht durch den E-Mail-Node messbar!\n  };\n\n  const abschnitte = [\n    `AUTOMATISCHER RECHNUNGSPRUEFBERICHT – EVALUATION\\n${KONFIG.firmenname}`,\n    `1. IDENTIFIKATION\\n` + [\n      `Rechnungsnummer: ${txt(rechnungsnummer)}`,\n      `Rechnungs-ID: ${id}`,\n      `n8n-Execution-ID: ${txt(evalData.n8n_execution_id)}`,\n      `Lieferant: ${txt(r.lieferant_name)}`,\n      `Rechnungsdatum: ${txt(r.rechnungsdatum)}`,\n      `Faelligkeitsdatum: ${txt(r.faelligkeitsdatum)}`\n    ].join('\\n'),\n    `2. DOKUMENTZUORDNUNG\\n${referenzen.join('\\n')}`,\n    `3. BETRAEGE\\n` + [\n      `Netto laut gespeicherter Rechnung: ${fmtGeld(r.nettobetrag, waehrung)}`,\n      `Umsatzsteuer: ${fmtGeld(r.steuerbetrag, waehrung)}`,\n      `Brutto: ${fmtGeld(r.bruttobetrag, waehrung)}`,\n      `Summe der gespeicherten Rechnungspositionen: ${fmtGeld(positionSumme, waehrung)}`\n    ].join('\\n'),\n    `4. PRUEFENTSCHEIDUNG\\n` + [\n      `Regelbasierter Status: ${txt(regelstatus)}`,\n      `Endstatus: ${txt(status)}`,\n      `Semantische KI-Pruefung angefordert: ${pruefung.semantik_noetig ? 'ja' : 'nein'}`,\n      `KI-Analysen vorhanden: ${kiAnalysen.length}`,\n      `Erkannte Regelabweichungen: ${abweichungen.length}`,\n      `Pruefhindernisse: ${pruefprobleme.length}`,\n      `Manuelle Klaerung / Kontrolle angezeigt: ${benoetigtManuell(status) ? 'ja' : 'Freigabe durch Person weiterhin erforderlich'}`\n    ].join('\\n'),\n    `5. REGELBASIERTE ABWEICHUNGEN\\n${abweichungen.length ? abweichungen.map(x => abweichungText(x, waehrung)).join('\\n\\n') : 'Keine Abweichungen nach implementierten Regeln gemeldet.'}`,\n    `6. PRUEFHINDERNISSE\\n${pruefprobleme.length ? pruefprobleme.map(x => `- ${x}`).join('\\n') : 'Keine gemeldet.'}`\n  ];\n\n  if (KONFIG.positionsdetailsInEmail) {\n    abschnitte.push(`7. POSITIONEN: RECHNUNG / BESTELLUNG / LIEFERSCHEIN\\n` +\n      (positionVergleiche.length\n        ? positionVergleiche.map((pv, i) => positionText(pv.rechnungsposition, i, pv, waehrung)).join('\\n\\n')\n        : 'Keine Rechnungspositionen vorhanden.') +\n      `\\n\\nGelieferte Artikelpositionen ohne exakt gleiche Artikelnummer auf Rechnung: ${fehlendeGeliefertePositionen.length}` +\n      (fehlendeGeliefertePositionen.length\n        ? '\\n' + fehlendeGeliefertePositionen.map(p => `- ${txt(p.artikelnummer)} | ${txt(p.bezeichnung)} | ${fmtZahl(p.menge)} ${txt(p.einheit)}`).join('\\n')\n        : ''));\n  }\n\n  abschnitte.push(`8. SEMANTISCHE KI-ERGEBNISSE\\n` + (\n    kiAnalysen.length\n      ? kiAnalysen.map(kIText).join('\\n\\n')\n      : status === 'manuelle_pruefung'\n        ? 'ACHTUNG: Endstatus manuelle_pruefung, aber keine KI-Analysen im Bericht verfuegbar.'\n        : 'Keine semantische KI-Analyse fuer diese Rechnung vorhanden / erforderlich.'\n  ));\n  abschnitte.push(`9. ZUSAMMENFASSUNG UND NAECHSTE SCHRITTE\\n` +\n    `${statusTexte[status][0]}\\n\\nEmpfehlung: ${statusTexte[status][1]}`);\n  abschnitte.push(`10. HINWEISE ZUR WISSENSCHAFTLICHEN EVALUATION\\n` + [\n    '- Die dargestellten Werte stammen aus den in PostgreSQL gespeicherten Datensaetzen und den Workflow-Ausgaben.',\n    '- Dies sind KEINE unabhaengig anhand der Original-PDFs geprueften Soll-Werte (Ground Truth).',\n    '- Soll-Ist-Korrektheit, Precision/Recall und Feldgenauigkeit muessen mit Referenzdaten separat berechnet werden.',\n    '- Unterschiedliche Bezeichnungen werden nur als Pruefhinweis angezeigt; die regelbasierte Entscheidung wird nicht veraendert.',\n    '- Die gesamte Workflow-Laufzeit wird hier nicht gemessen. Dafuer die n8n-Execution-Zeiten verwenden.',\n    '- Es wird keine Zahlung automatisch freigegeben oder ausgeloest.'\n  ].join('\\n'));\n\n  if (KONFIG.maschinenlesbaresJsonInEmail) {\n    abschnitte.push('11. MASCHINENLESBARE EVALUATIONSDATEN\\n' +\n      'EVALUATIONSDATEN_JSON_START\\n' + JSON.stringify(evalData, null, 2) +\n      '\\nEVALUATIONSDATEN_JSON_ENDE');\n  }\n\n  return {\n    json: {\n      rechnung_id: rechnungId,\n      rechnungsnummer,\n      status,\n      betreff,\n      inhalt: abschnitte.join('\\n\\n' + '='.repeat(70) + '\\n\\n'),\n      evaluationsdaten: evalData // Auch in n8n direkt als strukturiertes JSON nutzbar\n    },\n    pairedItem: { item: index }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        496
+      ],
+      "id": "1b6c8dd5-9ed4-46fd-b812-eeb5bca87e5f",
+      "name": "E-Mail vorbereiten"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nUPDATE rechnungen\nSET\n    status = $1,\n    ki_bewertung = $2::jsonb,\n    geprueft_am = CURRENT_TIMESTAMP\nWHERE id = $3\nRETURNING\n    id,\n    rechnungsnummer,\n    status;\n",
+        "options": {
+          "queryReplacement": "=\n{{\n[\n  $json.status,\n\n  JSON.stringify({\n    regelstatus: $json.regelstatus,\n    regelabweichungen: $json.regelabweichungen,\n    pruefprobleme: $json.pruefprobleme,\n    semantische_analysen: $json.semantische_analysen\n  }),\n\n  $json.rechnung_id\n]\n}}\n"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1456,
+        320
+      ],
+      "id": "213091e8-0d81-4dc2-a1ac-6d18d1573b1f",
+      "name": "KI Ergebnis in Datenbank eintragen"
+    },
+    {
+      "parameters": {
+        "sendTo": "REPLACE_WITH_REPORT_RECIPIENT_EMAIL",
+        "subject": "={{ $json.betreff }}",
+        "emailType": "text",
+        "message": "={{ $json.inhalt }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        496
+      ],
+      "id": "777084ee-c29e-447c-abba-8cb47b21387a",
+      "name": "Handlungsempfehlung per E-Mail",
+      "webhookId": "d938e274-e78a-4118-8dd1-27fed6345e6a"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst items = $input.all();\n\nconst rechnungen = new Map();\n\nitems.forEach((item, index) => {\n\n  const rechnungId = item.json.rechnung_id;\n\n  if (rechnungId == null) {\n    throw new Error('Rechnungs-ID fehlt');\n  }\n\n  if (!rechnungen.has(rechnungId)) {\n    rechnungen.set(rechnungId, index);\n  }\n\n});\n\nreturn Array.from(rechnungen, ([id, index]) => ({\n  json: {\n    rechnung_id: id\n  },\n  pairedItem: {\n    item: index\n  }\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        0
+      ],
+      "id": "b237aa90-a0c3-4121-821b-299aa5b28fbe",
+      "name": "Rechnungen fuer Abgleich vorbereiten"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Analyze document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze document": {
+      "main": [
+        [
+          {
+            "node": "Rechnung in JSON parsen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rechnung in Datenbank": {
+      "main": [
+        [
+          {
+            "node": "Positionen in JSON Parsen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rechnung in JSON parsen": {
+      "main": [
+        [
+          {
+            "node": "Rechnung in Datenbank",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Positionen in JSON Parsen": {
+      "main": [
+        [
+          {
+            "node": "Rechnungspositionen in Datenbank",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rechnungspositionen in Datenbank": {
+      "main": [
+        [
+          {
+            "node": "Rechnungen fuer Abgleich vorbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Die Eingangsmail als bearbeitet markieren": {
+      "main": [
+        [
+          {
+            "node": "Alte Markierung entfernen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alte Markierung entfernen": {
+      "main": [
+        [
+          {
+            "node": "Vergleichsdaten laden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vergleichsdaten laden": {
+      "main": [
+        [
+          {
+            "node": "3 Way Match",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Semantik Kandidaten": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3 Way Match": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Semantik Kandidaten",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pruefstatus speichern",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pruefstatus speichern": {
+      "main": [
+        [
+          {
+            "node": "E-Mail vorbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "KI Ergebnisse zusammenfassen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KI Ergebnisse zusammenfassen": {
+      "main": [
+        [
+          {
+            "node": "KI Ergebnis in Datenbank eintragen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E-Mail vorbereiten": {
+      "main": [
+        [
+          {
+            "node": "Handlungsempfehlung per E-Mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KI Ergebnis in Datenbank eintragen": {
+      "main": [
+        [
+          {
+            "node": "E-Mail vorbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rechnungen fuer Abgleich vorbereiten": {
+      "main": [
+        [
+          {
+            "node": "Die Eingangsmail als bearbeitet markieren",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

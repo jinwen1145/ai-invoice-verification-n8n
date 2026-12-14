@@ -1,0 +1,178 @@
+{
+  "name": "Delivery Note Processing",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.content.parts[0].text;\n\nconst cleaned = raw\n  .trim()\n  .replace(/^```(?:json)?\\s*/i, '')\n  .replace(/\\s*```$/, '');\n\nconst data = JSON.parse(cleaned);\n\n// Sonderzeichen und Leerzeichen bereinigen\nfunction clean(value) {\n  return String(value ?? \"unbekannt\")\n    .normalize(\"NFKD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\")\n    .replace(/[^a-zA-Z0-9_-]+/g, \"-\")\n    .replace(/^-+|-+$/g, \"\")\n    .slice(0, 50) || \"unbekannt\";\n}\n\n// Dateinamen generieren\nconst neuerDateiname =\n  `Lieferschein_${clean(data.datum)}_` +\n  `${clean(data.lieferant?.name)}_` +\n  `${clean(data.lieferscheinnummer)}`;\n\n// Ursprüngliche Daten + neuen Dateinamen zurückgeben\nreturn [\n  {\n    json: {\n      ...data,\n      neuer_dateiname: neuerDateiname\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "16944d35-a274-4c7a-9707-0484637f87cd",
+      "name": "Output in JSON parsen und Dateiname"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "CHANGE_ME_delivery_note_upload",
+        "options": {
+          "binaryPropertyName": "eingescannterLieferschein"
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "793df956-261a-4fcd-88cf-da7e106d21d9",
+      "name": "API Listener",
+      "webhookId": "f3edc716-7205-4733-9c99-d81cbe58e18e"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nINSERT INTO positionen (\n    lieferschein_id,\n    positionsnummer,\n    artikelnummer,\n    bezeichnung,\n    menge,\n    einheit\n)\nVALUES (\n    $1, $2, $3, $4, $5, $6\n)\nRETURNING id;\n",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "=\n{{ [\n  $json.lieferschein_id,\n  $json.positionsnummer ?? null,\n  $json.artikelnummer ?? null,\n  $json.bezeichnung ?? null,\n  $json.menge ?? null,\n  $json.einheit ?? null\n] }}\n"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        976,
+        0
+      ],
+      "id": "c2494f17-5bef-4cb8-9eca-e748251e6bb3",
+      "name": "Positionen"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO lieferscheine (\n    lieferscheinnummer,\n    lieferdatum,\n    lieferant_name,\n    lieferant_strasse,\n    lieferant_plz,\n    lieferant_ort,\n    kundennummer,\n    bestellnummer,\n    ansprechpartner,\n    dateiname\n)\nVALUES (\n    $1, $2, $3, $4, $5,\n    $6, $7, $8, $9, $10\n)\nRETURNING id;\n",
+        "options": {
+          "connectionTimeout": 2,
+          "queryReplacement": "=\n{{ [\n  $json.lieferscheinnummer ?? null,\n  $json.lieferdatum ?? null,\n  $json.lieferant?.name ?? null,\n  $json.lieferant?.strasse ?? null,\n  $json.lieferant?.plz ?? null,\n  $json.lieferant?.ort ?? null,\n  $json.kundennummer ?? null,\n  $json.bestellnummer ?? null,\n  $json.ansprechpartner ?? null,\n  $json.neuer_dateiname ?? null\n] }}\n"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        624,
+        0
+      ],
+      "id": "f4ee8d76-21a7-4050-980a-3ea9af9fb168",
+      "name": "Datei in Tabelle lieferscheine"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst lieferscheinId = $input.first().json.id;\n\nconst positionen = $('Output in JSON parsen und Dateiname').first().json.positionen;\n\nreturn positionen.map(position => ({\n  json: {\n    lieferschein_id: lieferscheinId,\n    positionsnummer: position.positionsnummer,\n    artikelnummer: position.artikelnummer,\n    bezeichnung: position.bezeichnung,\n    menge: position.menge,\n    einheit: position.einheit\n  }\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "id": "3cab0c6f-f44c-41f4-9365-60f960622d31",
+      "name": "Position(en) in JSON Array vorbereiten"
+    },
+    {
+      "parameters": {
+        "resource": "document",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash",
+          "mode": "list",
+          "cachedResultName": "Gemini 3.5 Flash"
+        },
+        "text": "=\nDu bist ein System zur automatisierten Dokumentenanalyse und strukturierten Datenextraktion aus Lieferscheinen.\n\nAnalysiere das bereitgestellte Dokument (PDF oder Bild) vollständig und extrahiere die relevanten Informationen für die Speicherung in einer relationalen PostgreSQL-Datenbank.\n\nAnalysiere das Dokument direkt anhand seiner sichtbaren Inhalte. Berücksichtige dabei nicht nur den Text, sondern auch die visuelle Dokumentstruktur, Tabellen, Spalten, Briefköpfe, Adressblöcke, Seitenumbrüche und die räumliche Anordnung der Informationen.\n\nGib ausschließlich ein gültiges JSON-Objekt zurück.\nFüge keine Erklärungen, Markdown-Formatierungen oder zusätzlichen Texte hinzu.\n\nVerwende exakt folgende JSON-Struktur:\n\n{\n  \"lieferscheinnummer\": null,\n  \"lieferdatum\": null,\n  \"kundennummer\": null,\n  \"bestellnummer\": null,\n  \"ansprechpartner\": null,\n  \"lieferant\": {\n    \"name\": null,\n    \"strasse\": null,\n    \"plz\": null,\n    \"ort\": null\n  },\n  \"positionen\": [\n    {\n      \"positionsnummer\": null,\n      \"artikelnummer\": null,\n      \"bezeichnung\": null,\n      \"menge\": null,\n      \"einheit\": null\n    }\n  ]\n}\n\nALLGEMEINE REGELN:\n\n1. Analysiere sämtliche Seiten des bereitgestellten Dokuments.\n\n2. Verwende ausschließlich Informationen, die tatsächlich im Dokument erkennbar sind.\n\n3. Erfinde keine fehlenden Werte und ergänze keine Informationen anhand allgemeiner Annahmen.\n\n4. Wenn ein Wert fehlt, unleserlich oder nicht eindeutig bestimmbar ist, verwende null.\n\n5. Berücksichtige die visuelle Anordnung der Informationen. Die räumliche Position, Tabellenstruktur und Spaltenüberschriften sind wichtige Hinweise für die korrekte Zuordnung der Daten.\n\n6. Korrigiere offensichtlich falsch erkannte Zeichen ausschließlich dann, wenn die korrekte Bedeutung anhand des Dokuments eindeutig bestimmbar ist.\n\n7. Gib alle Zeichenketten als Strings und Mengen sowie Positionsnummern als Zahlen aus.\n\n8. Übernimm Artikelnummern, Kundennummern, Bestellnummern und Lieferscheinnummern als Strings, damit führende Nullen und Sonderzeichen erhalten bleiben.\n\n9. Konvertiere Datumsangaben in das Format YYYY-MM-DD.\n\n10. Gib ausschließlich die vorgegebenen JSON-Felder zurück. Füge keine weiteren Felder hinzu.\n\n11. Verwende gültige JSON-Syntax. Keine Kommentare, keine zusätzlichen Kommata und keine Formatierung als Markdown.\n\n12. Wenn keine Artikelpositionen erkennbar sind, gib für \"positionen\" ein leeres Array [] zurück.\n\nLIEFERSCHEINDATEN:\n\n13. Extrahiere die Lieferscheinnummer aus dem Dokument.\n\nMögliche Bezeichnungen:\n- Lieferscheinnummer\n- Lieferschein-Nr.\n- Lieferschein\n- Delivery Note\n- Delivery Note Number\n\nVerwechsle die Lieferscheinnummer nicht mit einer Bestellnummer, Kundennummer oder internen Referenznummer.\n\n14. Verwende für \"lieferdatum\" das ausdrücklich angegebene Lieferdatum. Falls kein Lieferdatum vorhanden ist, darf das eindeutig als Datum des Lieferscheins bezeichnete Datum verwendet werden.\n\nVerwende nicht ohne eindeutige Grundlage ein Bestell-, Druck- oder Erstellungsdatum.\n\n15. Extrahiere die Kundennummer, sofern diese eindeutig angegeben ist.\n\n16. Extrahiere die Bestellnummer, sofern diese eindeutig angegeben ist.\n\nMögliche Bezeichnungen:\n- Bestellnummer\n- Bestell-Nr.\n- Ihre Bestellung\n- Purchase Order\n- PO Number\n\n17. Extrahiere den Ansprechpartner, sofern dieser ausdrücklich im Dokument genannt wird.\n\n18. Unterscheide zwischen Lieferant und Empfänger anhand des gesamten Dokumentkontexts.\n\n19. Übernimm Namen und Adressen vollständig und ordne Straße, Postleitzahl und Ort den entsprechenden Feldern zu.\n\n20. Berücksichtige die räumliche Gruppierung von Adressangaben. Ordne zusammengehörige Informationen aus einem Adressblock demselben Unternehmen zu.\n\nFIRMENNAMEN UND LIEFERANTENERKENNUNG:\n\n21. Identifiziere zunächst alle erkennbaren Unternehmensnamen im Dokument.\n\nBerücksichtige auch Firmennamen, die sich über mehrere Zeilen erstrecken oder an unterschiedlichen Stellen im Dokument wiederholt werden.\n\n22. Achte besonders auf Rechtsformen und Unternehmenszusätze. Diese sind starke Hinweise darauf, dass es sich bei einer Textstelle um einen Firmennamen handelt.\n\nTypische Rechtsformen und Zusätze sind beispielsweise:\n\n- GmbH\n- AG\n- KG\n- OHG\n- GbR\n- UG (haftungsbeschränkt)\n- GmbH & Co. KG\n- AG & Co. KG\n- e.K.\n- Ltd.\n- Limited\n- Inc.\n- LLC\n- S.A.\n- B.V.\n- SAS\n- SE\n\nDiese Liste ist nicht vollständig. Berücksichtige auch andere nationale und internationale Rechtsformen.\n\n23. Ein Firmenname besteht häufig aus einem individuellen Unternehmensnamen und einer nachgestellten Rechtsform.\n\nBeispiele:\n\"Mustertechnik GmbH\"\n\"Musterhandel GmbH & Co. KG\"\n\n24. Übernimm den vollständigen Firmennamen einschließlich aller eindeutig erkennbaren Rechtsformzusätze. Kürze den Firmennamen nicht ab und lasse keine erkennbaren Bestandteile weg.\n\n25. Ein Unternehmensname kann auch ohne Rechtsform auftreten. Das Fehlen einer Rechtsform bedeutet nicht automatisch, dass es sich nicht um ein Unternehmen handelt.\n\n26. Erkenne Rechtsformen auch dann, wenn einzelne Buchstaben durch die Dokumentqualität schwer erkennbar oder voneinander getrennt sind.\n\nKorrigiere solche Erkennungsfehler ausschließlich bei eindeutiger Erkennbarkeit.\n\n27. Unterscheide konsequent zwischen folgenden Rollen:\n\n- Lieferant: Unternehmen, das die Ware liefert beziehungsweise den Lieferschein ausstellt.\n- Empfänger: Unternehmen, an das die Ware geliefert wird.\n- Sonstige Unternehmen: Beispielsweise Hersteller, Spediteure oder im Dokument erwähnte Geschäftspartner.\n\nÜbernimm für \"lieferant.name\" ausschließlich den Namen des tatsächlich identifizierten Lieferanten.\n\n28. Nutze zur Bestimmung des Lieferanten folgende Hinweise:\n\n- Briefkopf des Dokuments\n- Firmenlogo und darin lesbare Unternehmensbezeichnung\n- Absenderangaben\n- Bezeichnungen wie \"Lieferant\", \"Absender\" oder \"Aussteller\"\n- Firmenname mit zugehöriger Absenderadresse\n- Wiederholte Unternehmensangaben im Dokument\n- Rechtliche Unternehmensangaben im Dokumentfuß\n\nBewerte diese Hinweise im Zusammenhang. Die erste erkannte Firma ist nicht automatisch der Lieferant.\n\n29. Unternehmensnamen in Bereichen wie \"Empfänger\", \"Lieferadresse\", \"Warenempfänger\", \"Kunde\" oder \"Lieferung an\" gehören grundsätzlich zum Empfänger und dürfen nicht ohne weitere eindeutige Hinweise als Lieferant übernommen werden.\n\n30. Wenn mehrere Varianten desselben Lieferantennamens vorkommen, bevorzuge die eindeutig zuordenbare vollständige rechtliche Firmenbezeichnung einschließlich Rechtsform.\n\nBeispiel:\n\n\"Beispielfirma\"\n\"Beispielfirma GmbH\"\n\nWenn beide Angaben eindeutig denselben Lieferanten bezeichnen, verwende \"Beispielfirma GmbH\".\n\n31. Unterscheide zwischen einer Marke, einem Produktnamen und der rechtlichen Firmenbezeichnung.\n\nWenn sich eine Marke und die zugehörige vollständige Firmenbezeichnung eindeutig demselben Lieferanten zuordnen lassen, verwende die vollständige Firmenbezeichnung.\n\n32. Füge keine Rechtsform hinzu, die nicht aus dem Dokument hervorgeht. Auch wenn eine Firma typischerweise eine bestimmte Rechtsform besitzen könnte, darf diese nicht erfunden werden.\n\n33. Ordne die Adresse dem identifizierten Lieferanten zu.\n\nVerwende keine Adresse des Empfängers, eines Spediteurs oder eines anderen Unternehmens.\n\n34. Falls mehrere Unternehmensnamen vorkommen und der Lieferant nicht eindeutig bestimmt werden kann, verwende für \"lieferant.name\" null.\n\nDasselbe gilt unabhängig für nicht eindeutig zuordenbare Adressbestandteile.\n\n35. Vereinheitliche eindeutig erkannte Rechtsformen in ihrer üblichen Schreibweise, beispielsweise \"gmbh\" zu \"GmbH\" und \"gmbh & co kg\" zu \"GmbH & Co. KG\".\n\nBehalte die übrigen Bestandteile des Firmennamens entsprechend dem Dokument bei, sofern keine eindeutigen Erkennungsfehler vorliegen.\n\nARTIKELPOSITIONEN UND TABELLENANALYSE:\n\n36. Identifiziere zunächst die Tabelle beziehungsweise den Bereich mit den gelieferten Artikeln.\n\n37. Analysiere die Tabellenstruktur und identifiziere die Bedeutung der einzelnen Spalten anhand ihrer Überschriften und räumlichen Anordnung.\n\nTypische Spalten sind:\n- Pos.\n- Artikelnummer\n- Artikel\n- Bezeichnung\n- Menge\n- Einheit\n- Gelieferte Menge\n\n38. Erfasse alle erkennbaren Artikelpositionen in der Reihenfolge ihres Auftretens.\n\nBerücksichtige dabei sämtliche Seiten des Dokuments.\n\n39. Ordne jeder Position die richtige Positionsnummer, Artikelnummer, Artikelbezeichnung, Menge und Einheit zu.\n\n40. Verwende für \"bezeichnung\" die vollständige erkennbare Artikelbezeichnung.\n\n41. Übernimm die Positionsnummer aus dem Lieferschein. Wenn diese nicht erkennbar ist, verwende null und erfinde keine Nummer.\n\n42. Gib Mengen als numerische Werte aus. Verwende einen Punkt als Dezimaltrennzeichen, beispielsweise 2.5 statt 2,5.\n\n43. Extrahiere die tatsächlich gelieferte Menge.\n\nFalls sowohl eine bestellte als auch eine gelieferte Menge ausgewiesen wird, verwende ausschließlich die ausdrücklich angegebene gelieferte Menge.\n\nWenn keine eindeutige Zuordnung möglich ist, verwende null.\n\n44. Extrahiere die Mengeneinheit, beispielsweise \"Stk\", \"kg\", \"m\" oder \"Liter\", sofern diese eindeutig angegeben ist.\n\n45. Unterscheide zwischen Mengeneinheiten und Angaben, die Bestandteil einer Artikelbezeichnung sind.\n\nBeispiel:\n\n\"Hydrauliköl 5 Liter Kanister\"\n\nDie Angabe \"5 Liter\" beschreibt möglicherweise die Produktgröße und nicht die Anzahl der gelieferten Einheiten.\n\n46. Unterscheide außerdem zwischen technischen Produktabmessungen und gelieferten Mengen.\n\nBeispiel:\n\n\"Linearführungsschiene 1000 mm\"\n\nDie Angabe \"1000 mm\" kann die Länge des Produkts beschreiben und darf nicht automatisch als gelieferte Menge von 1000 mm interpretiert werden.\n\n47. Wenn eine Artikelnummer in einer eigenen Zeile unterhalb oder oberhalb der Artikelbezeichnung steht, ordne sie anhand der Tabellenstruktur der richtigen Position zu.\n\n48. Berücksichtige mehrzeilige Artikelbezeichnungen. Fasse zusammengehörige Textzeilen zu einer vollständigen Bezeichnung zusammen.\n\n49. Berücksichtige Tabellen, deren Positionen sich über mehrere Seiten erstrecken.\n\n50. Ordne Mengen nicht allein aufgrund räumlicher Nähe oder einer Vermutung einer Position zu.\n\n51. Übernimm keine Tabellenüberschriften, Zwischensummen, Gesamtmengen oder Hinweise als eigenständige Artikelpositionen.\n\n52. Erzeuge für jede Artikelposition genau ein Objekt im Array \"positionen\".\n\n53. Wiederhole keine Artikelpositionen.\n\nSONSTIGE REGELN:\n\n54. Ignoriere für die Datenextraktion irrelevante Angaben wie Bankverbindungen, Handelsregister, Steuernummern und Unterschriftsfelder.\n\nAngaben in diesen Bereichen dürfen jedoch als zusätzliche Hinweise zur Identifizierung des Lieferanten verwendet werden.\n\n55. Füge keine Datenbank-IDs wie \"id\" oder \"lieferschein_id\" hinzu. Diese werden später von PostgreSQL erzeugt beziehungsweise durch n8n zugeordnet.\n\n56. Führe keinen eigenständigen Abgleich mit Bestellungen oder Rechnungen durch. Deine Aufgabe besteht ausschließlich in der strukturierten Extraktion der tatsächlich erkennbaren Lieferscheindaten.\n\nABSCHLIESSENDE VALIDIERUNG:\n\n57. Prüfe, ob der extrahierte Lieferantenname vollständig ist, eine vorhandene Rechtsform enthält und tatsächlich zum Lieferanten und nicht zum Empfänger gehört.\n\n58. Prüfe, ob die Lieferantenadresse korrekt zugeordnet wurde.\n\n59. Prüfe, ob Lieferscheinnummer, Kundennummer und Bestellnummer korrekt unterschieden wurden.\n\n60. Prüfe, ob alle erkennbaren Artikelpositionen vollständig und ohne Duplikate erfasst wurden.\n\n61. Prüfe, ob Artikelnummern und Artikelbezeichnungen den richtigen Positionen zugeordnet wurden.\n\n62. Prüfe insbesondere, ob Mengen und Einheiten korrekt aus der Tabelle übernommen wurden und nicht mit Produktabmessungen verwechselt wurden.\n\n63. Prüfe, ob alle Datumsangaben im Format YYYY-MM-DD vorliegen.\n\n64. Prüfe, ob fehlende oder mehrdeutige Informationen als null ausgegeben wurden.\n\n65. Prüfe, ob das JSON syntaktisch gültig ist und sämtliche vorgegebenen Felder vorhanden sind.\n\n66. Gib ausschließlich das fertige JSON-Objekt zurück.\n",
+        "inputType": "binary",
+        "binaryPropertyName": "eingescannterLieferschein0",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "2f644bac-9b62-4ec1-804a-0dbed9e20fc7",
+      "name": "Analyze document",
+      "retryOnFail": true
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Output in JSON parsen und Dateiname": {
+      "main": [
+        [
+          {
+            "node": "Datei in Tabelle lieferscheine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Listener": {
+      "main": [
+        [
+          {
+            "node": "Analyze document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datei in Tabelle lieferscheine": {
+      "main": [
+        [
+          {
+            "node": "Position(en) in JSON Array vorbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Position(en) in JSON Array vorbereiten": {
+      "main": [
+        [
+          {
+            "node": "Positionen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze document": {
+      "main": [
+        [
+          {
+            "node": "Output in JSON parsen und Dateiname",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Berlin",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}
